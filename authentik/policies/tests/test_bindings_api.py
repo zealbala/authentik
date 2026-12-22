@@ -8,7 +8,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from authentik.core.models import Application, Source
+from authentik.core.models import Application, ApplicationEntitlement, Source
 from authentik.core.tests.utils import create_test_admin_user, create_test_flow
 from authentik.endpoints.models import Device
 from authentik.flows.models import Flow, FlowStageBinding
@@ -249,6 +249,35 @@ class TestBindingsAPI(APITestCase):
         self.assertEqual(response.status_code, 201)
         self.assertTrue(response.json()["dry_run"])
         self.assertTrue(PolicyBinding.objects.get(pk=response.json()["pk"]).dry_run)
+
+    def test_partial_update(self):
+        """Test a partial update keeps the target and the bound object"""
+        binding = PolicyBinding.objects.create(target=self.pbm, user=self.user, order=0)
+        response = self.client.patch(
+            reverse("authentik_api:policybinding-detail", kwargs={"pk": binding.pk}),
+            data={"enabled": False},
+        )
+        self.assertEqual(response.status_code, 200)
+        binding.refresh_from_db()
+        self.assertFalse(binding.enabled)
+        self.assertEqual(binding.target_id, self.pbm.pk)
+        self.assertEqual(binding.user, self.user)
+
+    def test_partial_update_invalid(self):
+        """Test a partial update is checked against the existing target and bound object"""
+        entitlement = ApplicationEntitlement.objects.create(
+            app=Application.objects.create(name=generate_id(), slug=generate_id()),
+            name=generate_id(),
+        )
+        binding = PolicyBinding.objects.create(target=entitlement, group=self.group, order=0)
+        response = self.client.patch(
+            reverse("authentik_api:policybinding-detail", kwargs={"pk": binding.pk}),
+            data={"user": self.user.pk},
+        )
+        self.assertJSONEqual(
+            response.content.decode(),
+            {"non_field_errors": ["Only one of 'group', 'user' can be set."]},
+        )
 
     def test_invalid_too_much(self):
         """Test invalid binding (too much)"""
